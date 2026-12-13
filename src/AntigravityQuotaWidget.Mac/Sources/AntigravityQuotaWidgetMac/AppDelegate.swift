@@ -29,6 +29,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var isMouseDownOnPill = false
     private var isDragging = false
     private var isContextMenuOpen = false
+    private var isScreenChangePending = false
+    private var lastAutoCollapseAt: Date = .distantPast
 
     private var dragStartMouseScreen: NSPoint = .zero
     private var windowStartOrigin: NSPoint = .zero
@@ -161,8 +163,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         countdownTimer?.invalidate()
         countdownTimer = Timer.scheduledTimer(withTimeInterval: 30.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, let snapshot = self.lastSnapshot else { return }
-                self.renderSnapshot(snapshot)
+                guard let self, self.isExpanded, let snapshot = self.lastSnapshot else { return }
+                self.detailCardView.render(snapshot: snapshot, refreshIntervalSeconds: self.settings.refreshIntervalSeconds)
             }
         }
     }
@@ -204,11 +206,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func handleScreenParametersChanged() {
-        clampPillToScreen()
-        if isExpanded {
-            repositionForCurrentExpansion()
-        } else {
-            layoutForCollapsedState()
+        guard !isScreenChangePending else { return }
+        isScreenChangePending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.isScreenChangePending = false
+            self.clampPillToScreen()
+            if self.isExpanded {
+                self.repositionForCurrentExpansion()
+            } else {
+                self.layoutForCollapsedState()
+            }
         }
     }
 
@@ -295,7 +303,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let originY = cocoaTopY - winSize.height
 
         pillView.frame = NSRect(x: margin, y: margin, width: pillSize.width, height: pillSize.height)
-        panel.setFrame(NSRect(origin: NSPoint(x: originX, y: originY), size: winSize), display: true)
+        let targetFrame = NSRect(origin: NSPoint(x: originX, y: originY), size: winSize)
+        if !panel.frame.equalTo(targetFrame) {
+            panel.setFrame(targetFrame, display: true)
+        }
     }
 
     private func repositionForCurrentExpansion() {
@@ -351,10 +362,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             targetY = min(max(targetY, minWinY), maxWinY)
         }
 
-        panel.setFrame(
-            NSRect(x: targetX, y: targetY, width: contentWidth, height: contentHeight),
-            display: true
-        )
+        let targetFrame = NSRect(x: targetX, y: targetY, width: contentWidth, height: contentHeight)
+        if !panel.frame.equalTo(targetFrame) {
+            panel.setFrame(targetFrame, display: true)
+        }
     }
 
     private func syncPillPositionFromVisual() {
@@ -448,16 +459,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         isExpanded = true
         isPinnedExpanded = pinned
+        if let snapshot = lastSnapshot {
+            detailCardView.render(snapshot: snapshot, refreshIntervalSeconds: settings.refreshIntervalSeconds)
+        }
         detailCardView.isHidden = false
         detailCardView.setPinned(pinned)
         pillView.setChevron(isRefreshing: isRefreshing, isExpanded: true)
         repositionForCurrentExpansion()
     }
 
-    private func collapse() {
+    private func collapse(fromAutoHover: Bool = false) {
         hoverExpandTimer?.invalidate()
         hoverCollapseTimer?.invalidate()
 
+        if fromAutoHover {
+            lastAutoCollapseAt = Date()
+        }
         isExpanded = false
         isPinnedExpanded = false
         detailCardView.isHidden = true
@@ -469,6 +486,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func handlePillMouseEntered() {
         hoverCollapseTimer?.invalidate()
         guard !isExpanded, !isDragging, !isContextMenuOpen else { return }
+        guard Date().timeIntervalSince(lastAutoCollapseAt) >= 0.35 else { return }
 
         hoverExpandTimer?.invalidate()
         hoverExpandTimer = Timer.scheduledTimer(withTimeInterval: 0.36, repeats: false) { [weak self] _ in
@@ -497,7 +515,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                       !self.isContextMenuOpen else { return }
                 let mouseLoc = NSEvent.mouseLocation
                 if !self.panel.frame.contains(mouseLoc) {
-                    self.collapse()
+                    self.collapse(fromAutoHover: true)
                 }
             }
         }
@@ -513,6 +531,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func handlePillMouseDragged(_ event: NSEvent) {
         guard isMouseDownOnPill else { return }
 
+        if (NSEvent.pressedMouseButtons & 1) == 0 {
+            handlePillMouseUp(event)
+            return
+        }
+
         let current = NSEvent.mouseLocation
         let dx = current.x - dragStartMouseScreen.x
         let dy = current.y - dragStartMouseScreen.y
@@ -524,7 +547,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         if isDragging {
-            panel.setFrameOrigin(NSPoint(x: windowStartOrigin.x + dx, y: windowStartOrigin.y + dy))
+            let nextOrigin = NSPoint(x: windowStartOrigin.x + dx, y: windowStartOrigin.y + dy)
+            if panel.frame.origin != nextOrigin {
+                panel.setFrameOrigin(nextOrigin)
+            }
         }
     }
 

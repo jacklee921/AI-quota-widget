@@ -56,6 +56,9 @@ final class HoverIconButton: NSButton {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
+        if let existing = trackingArea, existing.rect == bounds {
+            return
+        }
         if let existing = trackingArea {
             removeTrackingArea(existing)
         }
@@ -108,6 +111,12 @@ final class HoverIconButton: NSButton {
     }
 }
 
+final class FirstClickButton: NSButton {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+}
+
 final class DetailCardView: NSView {
     var onRefresh: (() -> Void)?
     var onTogglePin: (() -> Void)?
@@ -128,7 +137,7 @@ final class DetailCardView: NSView {
     private let loadingContainer = NSView()
     private let errorBanner = NSView()
     private let errorLabel = NSTextField(wrappingLabelWithString: "")
-    private let retryButton = NSButton(title: "重试", target: nil, action: nil)
+    private let retryButton = FirstClickButton(title: "重试", target: nil, action: nil)
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -257,6 +266,7 @@ final class DetailCardView: NSView {
         errorLabel.textColor = Theme.errorText
         errorLabel.lineBreakMode = .byWordWrapping
         errorLabel.maximumNumberOfLines = 4
+        errorLabel.preferredMaxLayoutWidth = Theme.cardWidth - 100
         errorLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         retryButton.isBordered = false

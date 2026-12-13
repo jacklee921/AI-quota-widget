@@ -106,6 +106,9 @@ final class PillView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
+        if let existing = trackingArea, existing.rect == bounds {
+            return
+        }
         if let existing = trackingArea {
             removeTrackingArea(existing)
         }
@@ -141,20 +144,14 @@ final class PillView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         onMouseDownPill?(event)
+    }
 
-        guard let window else { return }
-        window.trackEvents(matching: [.leftMouseDragged, .leftMouseUp], timeout: .infinity, mode: .eventTracking) { trackedEvent, stop in
-            guard let trackedEvent else { return }
-            switch trackedEvent.type {
-            case .leftMouseDragged:
-                self.onMouseDraggedPill?(trackedEvent)
-            case .leftMouseUp:
-                self.onMouseUpPill?(trackedEvent)
-                stop.pointee = true
-            default:
-                break
-            }
-        }
+    override func mouseDragged(with event: NSEvent) {
+        onMouseDraggedPill?(event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        onMouseUpPill?(event)
     }
 
     override func rightMouseUp(with event: NSEvent) {

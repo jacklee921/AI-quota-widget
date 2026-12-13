@@ -14,6 +14,9 @@ final class HitBridgeRootView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
+        if let existing = trackingArea, existing.rect == bounds {
+            return
+        }
         if let existing = trackingArea {
             removeTrackingArea(existing)
         }
@@ -73,6 +76,7 @@ final class FloatingWidgetPanel: NSPanel {
         hidesOnDeactivate = false
         acceptsMouseMovedEvents = true
         isMovableByWindowBackground = false
+        autorecalculatesKeyViewLoop = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
     }
 
