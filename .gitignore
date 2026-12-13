@@ -2,6 +2,11 @@ bin/
 obj/
 dist/
 .vs/
+.build/
+.swiftpm/
+*.xcworkspace/
+*.xcodeproj/
+.DS_Store
 *.user
 *.suo
 *.log
