@@ -1,5 +1,5 @@
 import Foundation
-import AntigravityQuotaCore
+@testable import AntigravityQuotaCore
 
 private var passed = 0
 private var failed = 0
@@ -125,6 +125,25 @@ runTest("Evaluate health levels at boundary thresholds") {
 runTest("Group display name formatting") {
     try check(QuotaParser.formatGroupDisplayName("Claude and GPT models") == "Claude & GPT Models", "Expected Claude group rename")
     try check(QuotaParser.formatGroupDisplayName("Gemini Models") == "Gemini Models", "Expected Gemini group unchanged")
+}
+
+runTest("Read a short Codex reply and time out on a partial line without EOF") {
+    let pipe = Pipe()
+    let writer = pipe.fileHandleForWriting
+    let start = DispatchTime.now()
+    // Bound the test even if a blocking read waits for the server to exit.
+    DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(2)) {
+        try? writer.close()
+    }
+    try writer.write(contentsOf: Data("{\"id\":1,\"result\":{}}\n{\"id\":2".utf8))
+    var reader = CodexReplyReader(output: pipe.fileHandleForReading, deadline: .now() + .milliseconds(250))
+    _ = try reader.result(id: 1)
+    do {
+        _ = try reader.result(id: 2)
+        try check(false, "Expected timeout for an unfinished reply")
+    } catch CodexReplyReader.Failure.timeout {
+        try check(DispatchTime.now() < start + .seconds(2), "Reader waited for EOF instead of enforcing its deadline")
+    }
 }
 
 runTest("Prefer the Codex meter and identify windows by their duration") {

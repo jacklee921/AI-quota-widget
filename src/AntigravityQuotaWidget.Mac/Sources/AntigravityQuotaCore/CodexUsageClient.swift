@@ -130,6 +130,7 @@ struct CodexReplyReader {
 
     mutating func result(id: Int) throws -> [String: Any] {
         var fd = pollfd(fd: output.fileDescriptor, events: Int16(POLLIN), revents: 0)
+        var chunk = [UInt8](repeating: 0, count: 16_384)
         while true {
             while let newline = buffer.firstIndex(of: 0x0A) {
                 let line = buffer.prefix(upTo: newline)
@@ -146,9 +147,13 @@ struct CodexReplyReader {
             let ready = poll(&fd, 1, Int32(milliseconds + 1))
             if ready < 0 && errno == EINTR { continue }
             if ready == 0 { throw Failure.timeout }
-            guard ready > 0, let data = try output.read(upToCount: 16_384), !data.isEmpty,
-                  buffer.count + data.count <= 1_048_576 else { throw Failure.invalidReply }
-            buffer.append(data)
+            guard ready > 0 else { throw Failure.invalidReply }
+            // FileHandle.read(upToCount:) can wait for a full buffer or EOF on macOS.
+            // The server keeps stdout open while waiting for our next request.
+            let count = chunk.withUnsafeMutableBytes { Darwin.read(fd.fd, $0.baseAddress, $0.count) }
+            if count < 0 && (errno == EINTR || errno == EAGAIN) { continue }
+            guard count > 0, buffer.count + count <= 1_048_576 else { throw Failure.invalidReply }
+            buffer.append(contentsOf: chunk.prefix(count))
         }
     }
 }

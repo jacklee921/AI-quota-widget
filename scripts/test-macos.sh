@@ -16,7 +16,7 @@ BUILD_DIR="$(mktemp -d)"
 trap 'rm -rf "$BUILD_DIR"' EXIT
 
 swiftc -swift-version 6 -target "$TARGET" \
-  -whole-module-optimization -parse-as-library \
+  -whole-module-optimization -parse-as-library -enable-testing \
   -emit-module -emit-object -module-name AntigravityQuotaCore \
   "$MAC_SRC/AntigravityQuotaCore"/*.swift \
   -o "$BUILD_DIR/AntigravityQuotaCore.o" \
