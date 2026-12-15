@@ -35,6 +35,8 @@ namespace AntigravityQuotaWidget.Services
                     StandardOutputEncoding = Encoding.UTF8,
                     StandardErrorEncoding = Encoding.UTF8
                 };
+                // Prevent agy.exe from spawning a detached --bg-updater -> --version child process without CREATE_NO_WINDOW.
+                psi.Environment["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true";
 
                 using var process = new Process { StartInfo = psi };
                 try
