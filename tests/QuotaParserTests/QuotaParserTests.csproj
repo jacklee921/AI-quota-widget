@@ -4,11 +4,15 @@
     <OutputType>Exe</OutputType>
     <TargetFramework>net5.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
+    <UseWPF>true</UseWPF>
   </PropertyGroup>
 
   <ItemGroup>
     <Compile Include="..\..\src\AntigravityQuotaWidget\Core\QuotaModels.cs" Link="Core\QuotaModels.cs" />
     <Compile Include="..\..\src\AntigravityQuotaWidget\Core\QuotaParser.cs" Link="Core\QuotaParser.cs" />
+    <Compile Include="..\..\src\AntigravityQuotaWidget\Core\CodexQuotaParser.cs" Link="Core\CodexQuotaParser.cs" />
+    <Compile Include="..\..\src\AntigravityQuotaWidget\Services\CodexUsageClient.cs" Link="Services\CodexUsageClient.cs" />
+    <Compile Include="..\..\src\AntigravityQuotaWidget\UI\QuotaDisplay.cs" Link="UI\QuotaDisplay.cs" />
   </ItemGroup>
 
 </Project>

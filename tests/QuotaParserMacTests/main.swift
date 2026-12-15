@@ -127,6 +127,43 @@ runTest("Group display name formatting") {
     try check(QuotaParser.formatGroupDisplayName("Gemini Models") == "Gemini Models", "Expected Gemini group unchanged")
 }
 
+runTest("Prefer the Codex meter and identify windows by their duration") {
+    let now = Date(timeIntervalSince1970: 1_790_000_000)
+    let limits: [String: Any] = [
+        "limitId": "codex",
+        "planType": "plus",
+        "primary": ["windowDurationMins": 10080, "usedPercent": 60],
+        "secondary": ["windowDurationMins": 300, "usedPercent": 18, "resetsAt": 1_790_003_600]
+    ]
+    let result = CodexQuotaParser.parse(result: [
+        "rateLimits": ["primary": ["windowDurationMins": 300, "usedPercent": 99]],
+        "rateLimitsByLimitId": ["codex": limits]
+    ], fetchedAtUtc: now)
+    let group = result.snapshot?.groups.first
+    try check(result.snapshot?.fetchedAtUtc == now, "Expected original refresh timestamp")
+    try check(group?.name == "ChatGPT Plus · Codex", "Expected Plus plan")
+    try check(group?.buckets.map(\.window) == ["5h", "weekly"], "Expected sorted windows")
+    try check(group?.findBucket(window: "5h")?.remainingPercent == 82, "Expected 82% remaining")
+    try check(group?.findBucket(window: "weekly")?.remainingPercent == 40, "Expected 40% remaining")
+    try check(group?.findBucket(window: "5h")?.resetTimeUtc == now.addingTimeInterval(3_600), "Expected Unix seconds")
+    try check(group?.findBucket(window: "weekly")?.resetTimeUtc == nil, "Expected missing reset time")
+}
+
+runTest("Accept legacy Codex data without inventing a missing window") {
+    let partial = CodexQuotaParser.parse(result: ["rateLimits": [
+        "primary": ["windowDurationMins": 10080, "usedPercent": 102],
+        "secondary": ["windowDurationMins": 300, "usedPercent": true] as [String: Any]
+    ]])
+    let group = partial.snapshot?.groups.first
+    try check(group?.findBucket(window: "weekly")?.remainingPercent == 0, "Clamp excessive usage")
+    try check(group?.findBucket(window: "5h") == nil, "Malformed values must not imply full quota")
+    try check(group?.name == "ChatGPT · Codex", "Missing plan must not imply Plus")
+    let other: [String: Any] = ["limitId": "other", "primary": ["windowDurationMins": 300, "usedPercent": 0]]
+    try check(!CodexQuotaParser.parse(result: ["rateLimits": other]).success, "Ignore other meters")
+    let unsupported = ["primary": ["windowDurationMins": 15, "usedPercent": 5]]
+    try check(!CodexQuotaParser.parse(result: ["rateLimits": unsupported]).success, "Ignore unrecognized durations")
+}
+
 print("")
 print("Tests completed: \(passed) passed, \(failed) failed.")
 exit(failed == 0 ? 0 : 1)

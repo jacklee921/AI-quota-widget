@@ -4,6 +4,9 @@ import AntigravityQuotaCore
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let usageClient: AgyUsageClient
+    private let codexClient: CodexUsageClient
+    private let antigravity = QuotaFeed(.antigravity)
+    private let codex = QuotaFeed(.codex)
     private var settings: WidgetSettings
 
     private let panel = FloatingWidgetPanel()
@@ -19,10 +22,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var hoverExpandTimer: Timer?
     private var hoverCollapseTimer: Timer?
     private var wakeRefreshWorkItem: DispatchWorkItem?
-
-    private var lastSnapshot: QuotaSnapshot?
-    private var lastError: String?
-    private var isRefreshing = false
 
     private var isExpanded = false
     private var isPinnedExpanded = false
@@ -41,8 +40,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     init(mockPayload: String? = nil) {
         self.usageClient = AgyUsageClient(mockPayloadOverride: mockPayload)
+        self.codexClient = CodexUsageClient(mock: mockPayload != nil)
         self.settings = SettingsStore.load()
         super.init()
+        detailCardView.isMock = mockPayload != nil
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -64,9 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         startTimers()
         registerSystemNotifications()
 
-        Task { [weak self] in
-            await self?.refreshQuota()
-        }
+        refreshQuota()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -109,9 +108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         detailCardView.onRefresh = { [weak self] in
-            Task { [weak self] in
-                await self?.refreshQuota()
-            }
+            self?.refreshQuota()
         }
         detailCardView.onTogglePin = { [weak self] in
             guard let self else { return }
@@ -144,7 +141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func setupStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = TrayIconFactory.createStatusIcon(for: .unknown)
-        item.button?.toolTip = "Antigravity Quota"
+        item.button?.toolTip = "Antigravity · ChatGPT"
 
         let menu = NSMenu()
         menu.delegate = self
@@ -163,8 +160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         countdownTimer?.invalidate()
         countdownTimer = Timer.scheduledTimer(withTimeInterval: 30.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, self.isExpanded, let snapshot = self.lastSnapshot else { return }
-                self.detailCardView.render(snapshot: snapshot, refreshIntervalSeconds: self.settings.refreshIntervalSeconds)
+                self?.renderDetailIfVisible()
             }
         }
     }
@@ -174,7 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let interval = TimeInterval(settings.refreshIntervalSeconds)
         pollTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                await self?.refreshQuota()
+                self?.refreshQuota()
             }
         }
     }
@@ -198,7 +194,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wakeRefreshWorkItem?.cancel()
         let item = DispatchWorkItem { [weak self] in
             Task { @MainActor [weak self] in
-                await self?.refreshQuota()
+                self?.refreshQuota()
             }
         }
         wakeRefreshWorkItem = item
@@ -313,7 +309,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard isExpanded else { return }
 
         let pillSize = pillView.preferredSize()
-        let cardSize = detailCardView.preferredSize()
         let margin = Theme.shadowMargin
         let gap = Theme.cardGap
         let pHeight = primaryScreenHeight
@@ -330,9 +325,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ?? NSScreen.main?.visibleFrame
             ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
 
-        let canExpandDown = (pillVisualMinY - gap - cardSize.height) >= vf.minY
-        let canExpandUp = (pillVisualMaxY + gap + cardSize.height) <= vf.maxY
-        let expandUp = !canExpandDown && canExpandUp
+        // Scroll the card on small screens instead of shifting the pill away from the pointer.
+        let below = pillVisualMinY - gap - vf.minY
+        let above = vf.maxY - pillVisualMaxY - gap
+        let cardSize = detailCardView.preferredSize(maxHeight: max(below, above))
+        let expandUp = cardSize.height > below && above > below
         let expandLeft = (pillVisualMinX + cardSize.width) > vf.maxX
 
         let contentWidth = max(pillSize.width, cardSize.width) + 2 * margin
@@ -387,68 +384,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: - Quota Refresh & Rendering
 
-    private func refreshQuota() async {
-        guard !isRefreshing else { return }
-
-        isRefreshing = true
-        detailCardView.setRefreshing(true, hasSnapshot: lastSnapshot != nil)
-        pillView.setChevron(isRefreshing: true, isExpanded: isExpanded)
-
-        let result = await usageClient.fetch()
-
-        isRefreshing = false
-        detailCardView.setRefreshing(false, hasSnapshot: lastSnapshot != nil)
-        pillView.setChevron(isRefreshing: false, isExpanded: isExpanded)
-
-        guard let result else { return }
-
-        if result.success, let snapshot = result.snapshot {
-            lastSnapshot = snapshot
-            lastError = nil
-            renderSnapshot(snapshot)
-            detailCardView.hideError()
-            if isExpanded {
-                repositionForCurrentExpansion()
-            } else {
-                layoutForCollapsedState()
-            }
-        } else {
-            lastError = result.errorMessage ?? "获取额度失败"
-            detailCardView.showError(lastError!, hasSnapshot: lastSnapshot != nil)
-            updateStatusDotForError()
-            if isExpanded {
-                repositionForCurrentExpansion()
+    private func refreshQuota() {
+        for feed in [antigravity, codex] where !feed.isRefreshing {
+            feed.beginRefresh()
+            Task { [weak self] in
+                guard let self else { return }
+                let result: QuotaParseResult?
+                switch feed.provider {
+                case .antigravity: result = await self.usageClient.fetch()
+                case .codex: result = await self.codexClient.fetch()
+                }
+                feed.finishRefresh(result)
+                self.renderQuota()
             }
         }
+        renderQuota()
     }
 
-    private func renderSnapshot(_ snapshot: QuotaSnapshot) {
-        let g5h = snapshot.geminiFiveHour
-        let gWeekly = snapshot.geminiWeekly
-        let overall = snapshot.overallGeminiHealth
-
-        pillView.update(fiveHour: g5h, weekly: gWeekly, overallHealth: overall)
-        detailCardView.render(snapshot: snapshot, refreshIntervalSeconds: settings.refreshIntervalSeconds)
-        updateStatusItemVisual(health: overall, fiveHourPct: g5h?.remainingPercent, weeklyPct: gWeekly?.remainingPercent)
-    }
-
-    private func updateStatusDotForError() {
-        if lastSnapshot == nil {
-            pillView.setStatusDotColor(Theme.muted)
-            updateStatusItemVisual(health: .unknown, fiveHourPct: nil, weeklyPct: nil)
-        } else {
-            pillView.setStatusDotColor(Theme.warning)
+    private func renderQuota() {
+        pillView.update(antigravity: antigravity, codex: codex)
+        renderDetailIfVisible()
+        if let button = statusItem?.button {
+            let buckets = [antigravity.fiveHour, antigravity.weekly, codex.fiveHour, codex.weekly]
+            let least = buckets.compactMap { $0?.remainingFraction }.min()
+            let health = least.map { QuotaParser.getHealthLevel($0) } ?? .unknown
+            button.image = TrayIconFactory.createStatusIcon(for: health)
+            button.toolTip = "\(antigravity.menuSummary)\n\(codex.menuSummary)"
         }
     }
 
-    private func updateStatusItemVisual(health: QuotaHealthLevel, fiveHourPct: Int?, weeklyPct: Int?) {
-        guard let button = statusItem?.button else { return }
-        button.image = TrayIconFactory.createStatusIcon(for: health)
-        if let fiveHourPct, let weeklyPct {
-            button.toolTip = "Antigravity | 5h \(fiveHourPct)% · 周 \(weeklyPct)%"
-        } else {
-            button.toolTip = "Antigravity Quota"
-        }
+    private func renderDetailIfVisible() {
+        guard isExpanded else { return }
+        detailCardView.render(
+            antigravity: antigravity, codex: codex,
+            refreshIntervalSeconds: settings.refreshIntervalSeconds
+        )
+        repositionForCurrentExpansion()
     }
 
     // MARK: - Expand / Collapse & Mouse Interaction
@@ -459,13 +430,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         isExpanded = true
         isPinnedExpanded = pinned
-        if let snapshot = lastSnapshot {
-            detailCardView.render(snapshot: snapshot, refreshIntervalSeconds: settings.refreshIntervalSeconds)
-        }
         detailCardView.isHidden = false
         detailCardView.setPinned(pinned)
-        pillView.setChevron(isRefreshing: isRefreshing, isExpanded: true)
-        repositionForCurrentExpansion()
+        renderDetailIfVisible()
     }
 
     private func collapse(fromAutoHover: Bool = false) {
@@ -479,7 +446,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         isPinnedExpanded = false
         detailCardView.isHidden = true
         detailCardView.setPinned(false)
-        pillView.setChevron(isRefreshing: isRefreshing, isExpanded: false)
+        detailCardView.scrollToTop()
         layoutForCollapsedState()
     }
 
@@ -608,17 +575,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.removeAllItems()
 
         if isTrayMenu {
-            let summaryText: String
-            if let g5h = lastSnapshot?.geminiFiveHour, let gWeekly = lastSnapshot?.geminiWeekly {
-                summaryText = "Antigravity · 5h \(g5h.remainingPercent)% · 周 \(gWeekly.remainingPercent)%"
-            } else if let lastError {
-                summaryText = "状态：\(lastError)"
-            } else {
-                summaryText = "Antigravity Quota · 正在等待数据"
+            for feed in [antigravity, codex] {
+                let summaryItem = NSMenuItem(title: feed.menuSummary, action: nil, keyEquivalent: "")
+                summaryItem.isEnabled = false
+                menu.addItem(summaryItem)
             }
-            let summaryItem = NSMenuItem(title: summaryText, action: nil, keyEquivalent: "")
-            summaryItem.isEnabled = false
-            menu.addItem(summaryItem)
             menu.addItem(.separator())
         }
 
@@ -692,9 +653,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func menuRefresh() {
-        Task { [weak self] in
-            await self?.refreshQuota()
-        }
+        refreshQuota()
     }
 
     @objc private func menuToggleExpand() {
@@ -727,9 +686,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard [60, 120, 300].contains(secs) else { return }
         settings.refreshIntervalSeconds = secs
         schedulePollTimer()
-        if let snapshot = lastSnapshot {
-            renderSnapshot(snapshot)
-        }
+        renderDetailIfVisible()
         saveSettings()
     }
 

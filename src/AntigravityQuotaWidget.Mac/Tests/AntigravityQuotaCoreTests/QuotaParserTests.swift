@@ -2,6 +2,52 @@ import XCTest
 @testable import AntigravityQuotaCore
 
 final class QuotaParserTests: XCTestCase {
+    func testCodexRepliesSkipNotificationsAndRetainBufferedLines() throws {
+        let pipe = Pipe()
+        let stream = """
+        {"method":"account/updated","params":{}}
+        {"id":1,"result":{"userAgent":"test"}}
+        {"id":2,"method":"unrelated","params":{}}
+        {"id":2,"result":{"rateLimits":{"planType":"plus","primary":{"windowDurationMins":300,"usedPercent":80,"resetsAt":1800000000}}}}
+        """
+        try pipe.fileHandleForWriting.write(contentsOf: Data((stream + "\n").utf8))
+        try pipe.fileHandleForWriting.close()
+        var reader = CodexReplyReader(output: pipe.fileHandleForReading)
+        let initialized = try reader.result(id: 1)
+        XCTAssertEqual(initialized["userAgent"] as? String, "test")
+        let parsed = CodexQuotaParser.parse(result: try reader.result(id: 2))
+        let group = try XCTUnwrap(parsed.snapshot?.groups.first)
+        XCTAssertEqual(group.name, "ChatGPT Plus · Codex")
+        XCTAssertEqual(group.findBucket(window: "5h")?.remainingPercent, 20)
+        XCTAssertEqual(group.findBucket(window: "5h")?.healthLevel, .warning)
+        XCTAssertEqual(group.findBucket(window: "5h")?.resetTimeUtc, Date(timeIntervalSince1970: 1_800_000_000))
+        XCTAssertNil(group.findBucket(window: "weekly"))
+    }
+
+    func testCodexDeadlineAndErrorResponses() throws {
+        let pipe = Pipe()
+        var expired = CodexReplyReader(output: pipe.fileHandleForReading, deadline: .now())
+        XCTAssertThrowsError(try expired.result(id: 1)) { error in
+            guard case CodexReplyReader.Failure.timeout = error else { return XCTFail("Expected timeout") }
+        }
+        let failure = #"{"id":2,"error":{"message":"sensitive text"}}"#
+        try pipe.fileHandleForWriting.write(contentsOf: Data((failure + "\n").utf8))
+        try pipe.fileHandleForWriting.close()
+        var reader = CodexReplyReader(output: pipe.fileHandleForReading)
+        XCTAssertThrowsError(try reader.result(id: 2)) { error in
+            XCTAssertFalse(String(describing: error).contains("sensitive text"))
+        }
+    }
+
+    func testCodexUnknownDurationsAndOtherMetersAreNotUsed() {
+        let short = ["windowDurationMins": 15, "usedPercent": 10]
+        let valid = ["windowDurationMins": 300, "usedPercent": 90]
+        let other: [String: Any] = ["limitId": "codex_other", "primary": valid]
+        XCTAssertFalse(CodexQuotaParser.parse(result: ["rateLimits": ["primary": short]]).success)
+        XCTAssertFalse(CodexQuotaParser.parse(result: ["rateLimits": other]).success)
+        XCTAssertFalse(CodexQuotaParser.parse(result: ["rateLimitsByLimitId": ["codex_other": other]]).success)
+    }
+
     func testParseValidPayload() {
         let sample = """
         {"conversation_id":"","status":"SUCCESS","command":{"name":"usage","data":{"description":"Quota desc","groups":[{"name":"Gemini Models","description":"Gemini group","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","description":"4d","window":"weekly","remaining_fraction":0.581384,"reset_time":"2026-12-17T21:08:23Z"},{"id":"gemini-5h","name":"Five Hour Limit Remaining","description":"15m","window":"5h","remaining_fraction":0.80282,"reset_time":"2026-12-13T16:47:47Z"}]},{"name":"Claude and GPT models","description":"3p group","buckets":[{"id":"3p-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.5,"reset_time":"2026-12-18T07:56:40Z"},{"id":"3p-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":1}]}]}}}

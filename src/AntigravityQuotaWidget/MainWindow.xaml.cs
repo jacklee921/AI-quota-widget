@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -8,7 +7,6 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
-using System.Windows.Media.Effects;
 using System.Windows.Threading;
 using AntigravityQuotaWidget.Core;
 using AntigravityQuotaWidget.Services;
@@ -24,23 +22,16 @@ namespace AntigravityQuotaWidget
         private const int GwlExStyle = -20;
         private const int WsExToolWindow = 0x00000080;
         private const double ShadowMargin = 14.0;
-        private const double CardGap = 14.0;
-        private const double CardWidth = 624.0;
+        private const double CardGap = 9.0;
         private const double DragThreshold = 4.0;
 
-        private static readonly SolidColorBrush BrushGood = CreateFrozenBrush(52, 211, 153);
-        private static readonly SolidColorBrush BrushWarning = CreateFrozenBrush(251, 191, 36);
-        private static readonly SolidColorBrush BrushCritical = CreateFrozenBrush(248, 113, 113);
-        private static readonly SolidColorBrush BrushMuted = CreateFrozenBrush(148, 163, 184);
-        private static readonly SolidColorBrush BrushTextPrimary = CreateFrozenBrush(241, 245, 249);
-        private static readonly SolidColorBrush BrushTextSubtle = CreateFrozenBrush(148, 163, 184);
-        private static readonly SolidColorBrush BrushCardSurface = CreateFrozenBrush(18, 255, 255, 255);
-        private static readonly SolidColorBrush BrushCardBorder = CreateFrozenBrush(24, 255, 255, 255);
-        private static readonly SolidColorBrush BrushTrack = CreateFrozenBrush(34, 255, 255, 255);
         private static readonly SolidColorBrush BrushHitBridge = CreateFrozenBrush(1, 0, 0, 0);
         private static readonly SolidColorBrush BrushPinActiveBg = CreateFrozenBrush(48, 52, 211, 153);
 
         private readonly AgyUsageClient _usageClient = new();
+        private readonly CodexUsageClient _codexClient = new();
+        private readonly QuotaSource _antigravity = new(codex: false);
+        private readonly QuotaSource _chatgpt = new(codex: true);
         private readonly WidgetSettings _settings;
         private readonly DispatcherTimer _pollTimer;
         private readonly DispatcherTimer _countdownTimer;
@@ -50,8 +41,6 @@ namespace AntigravityQuotaWidget
 
         private Forms.NotifyIcon? _trayIcon;
         private Drawing.Icon? _currentTrayDrawingIcon;
-        private QuotaSnapshot? _lastSnapshot;
-        private string? _lastError;
         private bool _isRefreshing;
 
         private bool _isExpanded;
@@ -102,10 +91,7 @@ namespace AntigravityQuotaWidget
             };
             _countdownTimer.Tick += (_, _) =>
             {
-                if (_lastSnapshot != null)
-                {
-                    RenderSnapshot(_lastSnapshot);
-                }
+                if (_isExpanded) RenderQuotas();
             };
 
             _hoverExpandTimer = new DispatcherTimer
@@ -149,6 +135,7 @@ namespace AntigravityQuotaWidget
         private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
         {
             InitializeTrayIcon();
+            RenderQuotas();
             InitializePosition();
 
             _pollTimer.Start();
@@ -192,7 +179,7 @@ namespace AntigravityQuotaWidget
             }
             else
             {
-                double pillWinWidth = ActualWidth > 0 ? ActualWidth : 404;
+                double pillWinWidth = PillBorder.Width + 2 * ShadowMargin;
                 _pillLeft = workArea.Right - pillWinWidth - 18;
                 _pillTop = workArea.Top + 18;
             }
@@ -210,7 +197,7 @@ namespace AntigravityQuotaWidget
             }
 
             var workArea = SystemParameters.WorkArea;
-            double pillWinWidth = ActualWidth > 0 ? ActualWidth : 404;
+            double pillWinWidth = PillBorder.Width + 2 * ShadowMargin;
             _pillLeft = workArea.Right - pillWinWidth - 18;
             _pillTop = workArea.Top + 18;
             Left = _pillLeft;
@@ -220,263 +207,59 @@ namespace AntigravityQuotaWidget
 
         private async Task RefreshQuotaAsync()
         {
-            if (_isRefreshing)
-            {
-                return;
-            }
-
+            if (_isRefreshing || _lifetimeCts.IsCancellationRequested) return;
             _isRefreshing = true;
             RefreshButton.IsEnabled = false;
-            PillChevron.Text = "…";
-            if (_lastSnapshot == null)
-            {
-                UpdatedAtText.Text = "正在查询额度...";
-            }
-
+            UpdateRefreshStatus();
             try
             {
-                var result = await _usageClient.FetchAsync(_lifetimeCts.Token);
-                if (result == null)
-                {
-                    return;
-                }
-
-                if (result.Success && result.Snapshot != null)
-                {
-                    _lastSnapshot = result.Snapshot;
-                    _lastError = null;
-                    RenderSnapshot(result.Snapshot);
-                    HideError();
-                }
-                else
-                {
-                    _lastError = result.ErrorMessage ?? "获取额度失败";
-                    ShowError(_lastError);
-                    UpdateStatusDotForError();
-                }
-            }
-            catch (OperationCanceledException)
-            {
-                // App shutting down.
-            }
-            catch (Exception ex)
-            {
-                _lastError = $"刷新异常：{ex.Message}";
-                ShowError(_lastError);
-                UpdateStatusDotForError();
+                await Task.WhenAll(
+                    RefreshSourceAsync(_antigravity, _usageClient.FetchAsync),
+                    RefreshSourceAsync(_chatgpt, _codexClient.FetchAsync));
             }
             finally
             {
                 _isRefreshing = false;
                 RefreshButton.IsEnabled = true;
-                UpdateChevron();
+                UpdateRefreshStatus();
             }
         }
 
-        private void RenderSnapshot(QuotaSnapshot snapshot)
+        private async Task RefreshSourceAsync(QuotaSource source, Func<CancellationToken, Task<QuotaParseResult?>> fetch)
         {
-            LoadingPlaceholder.Visibility = Visibility.Collapsed;
-
-            // Collapsed pill shows Gemini 5h & Weekly remaining percentages.
-            var g5h = snapshot.GeminiFiveHour;
-            var gWeekly = snapshot.GeminiWeekly;
-
-            if (g5h != null)
+            QuotaParseResult? result;
+            try
             {
-                PillFiveHourText.Text = $"{g5h.RemainingPercent}%";
-                PillFiveHourText.Foreground = GetHealthBrush(g5h.HealthLevel);
+                result = await fetch(_lifetimeCts.Token);
             }
-            else
+            catch (OperationCanceledException) when (_lifetimeCts.IsCancellationRequested)
             {
-                PillFiveHourText.Text = "--%";
-                PillFiveHourText.Foreground = BrushMuted;
+                return;
+            }
+            catch (Exception)
+            {
+                result = QuotaParseResult.Fail("查询失败，请检查网络与登录状态");
             }
 
-            if (gWeekly != null)
-            {
-                PillWeeklyText.Text = $"{gWeekly.RemainingPercent}%";
-                PillWeeklyText.Foreground = GetHealthBrush(gWeekly.HealthLevel);
-            }
-            else
-            {
-                PillWeeklyText.Text = "--%";
-                PillWeeklyText.Foreground = BrushMuted;
-            }
-
-            var overallHealth = snapshot.OverallGeminiHealth;
-            var statusBrush = GetHealthBrush(overallHealth);
-            PillStatusDot.Fill = statusBrush;
-            HeaderStatusDot.Fill = statusBrush;
-            UpdateTrayIconVisual(overallHealth, g5h?.RemainingPercent, gWeekly?.RemainingPercent);
-
-            var localUpdated = snapshot.FetchedAtUtc.ToLocalTime();
-            UpdatedAtText.Text = $"更新于 {localUpdated:HH:mm:ss} · 每 {_settings.RefreshIntervalSeconds / 60} 分钟刷新";
-
-            // Render all model groups in expanded card.
-            GroupsPanel.Children.Clear();
-            var nowUtc = DateTimeOffset.UtcNow;
-
-            for (int i = 0; i < snapshot.Groups.Count; i++)
-            {
-                var group = snapshot.Groups[i];
-                GroupsPanel.Children.Add(BuildGroupCard(group, nowUtc, isLast: i == snapshot.Groups.Count - 1));
-            }
-
-            if (_isExpanded)
-            {
-                RepositionForCurrentExpansion();
-            }
+            if (result == null || _lifetimeCts.IsCancellationRequested) return;
+            source.Apply(result);
+            RenderQuotas();
         }
 
-        private UIElement BuildGroupCard(QuotaGroup group, DateTimeOffset nowUtc, bool isLast)
+        private void RenderQuotas()
         {
-            var card = new Border
-            {
-                Background = BrushCardSurface,
-                BorderBrush = BrushCardBorder,
-                BorderThickness = new Thickness(1.5),
-                CornerRadius = new CornerRadius(18),
-                Padding = new Thickness(20, 16, 20, 18),
-                Margin = new Thickness(0, 0, 0, isLast ? 0 : 14),
-                ToolTip = string.IsNullOrWhiteSpace(group.Description) ? null : group.Description
-            };
-
-            var stack = new StackPanel();
-            stack.Children.Add(new TextBlock
-            {
-                Text = FormatGroupDisplayName(group.Name),
-                Foreground = BrushTextPrimary,
-                FontSize = 22,
-                FontWeight = FontWeights.SemiBold,
-                Margin = new Thickness(0, 0, 0, 14)
-            });
-
-            for (int i = 0; i < group.Buckets.Count; i++)
-            {
-                stack.Children.Add(BuildBucketRow(group.Buckets[i], nowUtc, isLast: i == group.Buckets.Count - 1));
-            }
-
-            card.Child = stack;
-            return card;
+            var now = DateTimeOffset.UtcNow;
+            var agy = _antigravity.ForDisplay(now);
+            var codex = _chatgpt.ForDisplay(now);
+            AgyPill.Content = AgyDetails.Content = agy;
+            CodexPill.Content = CodexDetails.Content = codex;
+            UpdateTrayIconVisual(agy, codex);
+            if (_isExpanded && !_isDragging) RepositionForCurrentExpansion();
         }
 
-        private UIElement BuildBucketRow(QuotaBucket bucket, DateTimeOffset nowUtc, bool isLast)
+        private void UpdateRefreshStatus()
         {
-            var accentBrush = GetHealthBrush(bucket.HealthLevel);
-            string countdown = QuotaParser.FormatCountdown(bucket.ResetTimeUtc, nowUtc, bucket.RemainingFraction);
-            string localReset = QuotaParser.FormatLocalResetTime(bucket.ResetTimeUtc);
-
-            var container = new StackPanel
-            {
-                Margin = new Thickness(0, 0, 0, isLast ? 0 : 16),
-                ToolTip = string.IsNullOrWhiteSpace(bucket.Description)
-                    ? $"预计重置：{localReset}"
-                    : $"预计重置：{localReset}\n{bucket.Description}"
-            };
-
-            var headerGrid = new Grid { Margin = new Thickness(0, 0, 0, 8) };
-            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            var labelText = new TextBlock
-            {
-                Text = bucket.DisplayLabel,
-                Foreground = BrushTextSubtle,
-                FontSize = 20,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            Grid.SetColumn(labelText, 0);
-            headerGrid.Children.Add(labelText);
-
-            var rightPanel = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            rightPanel.Children.Add(new TextBlock
-            {
-                Text = countdown,
-                Foreground = BrushTextSubtle,
-                FontSize = 18,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 12, 0)
-            });
-            rightPanel.Children.Add(new TextBlock
-            {
-                Text = $"{bucket.RemainingPercent}%",
-                Foreground = accentBrush,
-                FontSize = 22,
-                FontWeight = FontWeights.SemiBold,
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            Grid.SetColumn(rightPanel, 1);
-            headerGrid.Children.Add(rightPanel);
-            container.Children.Add(headerGrid);
-
-            // Smooth rounded progress bar.
-            const double barTotalWidth = 528.0;
-            double fillWidth = Math.Round(barTotalWidth * Math.Clamp(bucket.RemainingFraction, 0.0, 1.0));
-            if (bucket.RemainingFraction > 0 && fillWidth < 8)
-            {
-                fillWidth = 8;
-            }
-
-            var track = new Border
-            {
-                Height = 12,
-                Width = barTotalWidth,
-                HorizontalAlignment = HorizontalAlignment.Left,
-                CornerRadius = new CornerRadius(6),
-                Background = BrushTrack,
-                ClipToBounds = true
-            };
-
-            var fill = new Border
-            {
-                Height = 12,
-                Width = fillWidth,
-                HorizontalAlignment = HorizontalAlignment.Left,
-                CornerRadius = new CornerRadius(6),
-                Background = accentBrush
-            };
-
-            track.Child = fill;
-            container.Children.Add(track);
-            return container;
-        }
-
-        private void ShowError(string message)
-        {
-            ErrorText.Text = message;
-            ErrorBanner.Visibility = Visibility.Visible;
-            if (_lastSnapshot == null)
-            {
-                LoadingPlaceholder.Visibility = Visibility.Collapsed;
-                UpdatedAtText.Text = "获取额度失败";
-            }
-            if (_isExpanded)
-            {
-                RepositionForCurrentExpansion();
-            }
-        }
-
-        private void HideError()
-        {
-            ErrorBanner.Visibility = Visibility.Collapsed;
-        }
-
-        private void UpdateStatusDotForError()
-        {
-            if (_lastSnapshot == null)
-            {
-                PillStatusDot.Fill = BrushMuted;
-                HeaderStatusDot.Fill = BrushMuted;
-                UpdateTrayIconVisual(QuotaHealthLevel.Unknown, null, null);
-            }
-            else
-            {
-                PillStatusDot.Fill = BrushWarning;
-            }
+            RefreshStatus.Text = _isRefreshing ? "正在刷新…" : $"每 {_settings.RefreshIntervalSeconds / 60} 分钟刷新";
         }
 
         private void Expand(bool pinned)
@@ -490,8 +273,7 @@ namespace AntigravityQuotaWidget
             DetailCardBorder.Visibility = Visibility.Visible;
 
             UpdatePinVisual();
-            UpdateChevron();
-            RepositionForCurrentExpansion();
+            RenderQuotas();
         }
 
         private void Collapse()
@@ -512,7 +294,6 @@ namespace AntigravityQuotaWidget
             Top = _pillTop;
 
             UpdatePinVisual();
-            UpdateChevron();
         }
 
         private void RepositionForCurrentExpansion()
@@ -524,75 +305,33 @@ namespace AntigravityQuotaWidget
 
             var workArea = GetWorkAreaForPoint(_pillLeft + ShadowMargin, _pillTop + ShadowMargin);
 
-            // Temporarily ensure layout is measured so we know actual card height.
-            DetailCardBorder.Measure(new Size(CardWidth, double.PositiveInfinity));
-            double detailHeight = DetailCardBorder.DesiredSize.Height;
-            double pillWidth = PillBorder.ActualWidth > 0 ? PillBorder.ActualWidth : 376.0;
-            double pillHeight = PillBorder.ActualHeight > 0 ? PillBorder.ActualHeight : 68.0;
+            // The pill stays under the cursor even when both sides have limited space.
+            // Clip only the scrollable card, never move the anchor to fit the details.
+            var top = _pillTop + ShadowMargin;
+            var left = _pillLeft + ShadowMargin;
+            var above = top - workArea.Top - CardGap;
+            var below = workArea.Bottom - top - PillBorder.Height - CardGap;
+            DetailCardBorder.MaxHeight = Math.Max(1, Math.Max(above, below));
+            DetailCardBorder.Measure(new Size(DetailCardBorder.Width, double.PositiveInfinity));
+            var expandUp = DetailCardBorder.DesiredSize.Height - CardGap > below && above > below;
+            var expandLeft = left + DetailCardBorder.Width > workArea.Right;
 
-            double pillScreenTop = _pillTop + ShadowMargin;
-            double pillScreenLeft = _pillLeft + ShadowMargin;
-
-            bool expandUp = (pillScreenTop + pillHeight + CardGap + detailHeight) > workArea.Bottom
-                            && (pillScreenTop - CardGap - detailHeight) >= workArea.Top;
-            bool expandLeft = (pillScreenLeft + CardWidth) > workArea.Right;
-
-            if (expandUp)
-            {
-                Grid.SetRow(DetailCardBorder, 0);
-                Grid.SetRow(PillBorder, 1);
-                DetailCardBorder.Margin = new Thickness(0, 0, 0, CardGap);
-            }
-            else
-            {
-                Grid.SetRow(PillBorder, 0);
-                Grid.SetRow(DetailCardBorder, 1);
-                DetailCardBorder.Margin = new Thickness(0, CardGap, 0, 0);
-            }
-
+            Grid.SetRow(DetailCardBorder, expandUp ? 0 : 1);
+            Grid.SetRow(PillBorder, expandUp ? 1 : 0);
+            DetailCardBorder.Margin = expandUp
+                ? new Thickness(0, 0, 0, CardGap)
+                : new Thickness(0, CardGap, 0, 0);
             PillBorder.HorizontalAlignment = expandLeft ? HorizontalAlignment.Right : HorizontalAlignment.Left;
-            DetailCardBorder.HorizontalAlignment = HorizontalAlignment.Left;
-
             UpdateLayout();
 
-            double actualDetailHeight = DetailCardBorder.ActualHeight > 0 ? DetailCardBorder.ActualHeight : detailHeight;
-            double actualDetailWidth = DetailCardBorder.ActualWidth > 0 ? DetailCardBorder.ActualWidth : CardWidth;
-            double actualPillWidth = PillBorder.ActualWidth > 0 ? PillBorder.ActualWidth : pillWidth;
-
-            double targetLeft = expandLeft
-                ? _pillLeft - (actualDetailWidth - actualPillWidth)
-                : _pillLeft;
-            double targetTop = expandUp
-                ? _pillTop - (actualDetailHeight + CardGap)
-                : _pillTop;
-
-            // Keep expanded card inside screen bounds.
-            double minLeft = workArea.Left - ShadowMargin;
-            double maxLeft = workArea.Right - actualDetailWidth - ShadowMargin;
-            double minTop = workArea.Top - ShadowMargin;
-            double maxTop = workArea.Bottom - (actualDetailHeight + CardGap + pillHeight) - ShadowMargin;
-
-            if (maxLeft >= minLeft) targetLeft = Math.Clamp(targetLeft, minLeft, maxLeft);
-            if (maxTop >= minTop) targetTop = Math.Clamp(targetTop, minTop, maxTop);
-
-            Left = targetLeft;
-            Top = targetTop;
+            Left = expandLeft ? _pillLeft - (DetailCardBorder.ActualWidth - PillBorder.ActualWidth) : _pillLeft;
+            Top = expandUp ? _pillTop - DetailCardBorder.ActualHeight - CardGap : _pillTop;
         }
 
         private void UpdatePinVisual()
         {
             PinButton.Background = _isPinnedExpanded ? BrushPinActiveBg : Brushes.Transparent;
             PinButton.ToolTip = _isPinnedExpanded ? "取消固定（移出自动收起）" : "固定展开";
-        }
-
-        private void UpdateChevron()
-        {
-            if (_isRefreshing)
-            {
-                PillChevron.Text = "…";
-                return;
-            }
-            PillChevron.Text = _isExpanded ? "▴" : "▾";
         }
 
         #region Mouse, Drag & Hover Handling
@@ -749,7 +488,7 @@ namespace AntigravityQuotaWidget
             _trayIcon = new Forms.NotifyIcon
             {
                 Icon = _currentTrayDrawingIcon,
-                Text = "Antigravity Quota",
+                Text = "Antigravity + ChatGPT",
                 Visible = true,
                 ContextMenuStrip = BuildTrayContextMenu()
             };
@@ -774,27 +513,23 @@ namespace AntigravityQuotaWidget
             };
         }
 
-        private void UpdateTrayIconVisual(QuotaHealthLevel health, int? fiveHourPct, int? weeklyPct)
+        private void UpdateTrayIconVisual(ProviderDisplay agy, ProviderDisplay codex)
         {
-            if (_trayIcon == null)
-            {
-                return;
-            }
+            if (_trayIcon == null) return;
 
-            var nextIcon = TrayIconFactory.CreateStatusIcon(health);
+            var worstHealth = (QuotaHealthLevel)Math.Max((int)agy.Health, (int)codex.Health);
+            if ((agy.IsStale || codex.IsStale) && worstHealth != QuotaHealthLevel.Critical)
+                worstHealth = QuotaHealthLevel.Warning;
+
+            var nextIcon = TrayIconFactory.CreateStatusIcon(worstHealth);
             var oldIcon = _currentTrayDrawingIcon;
             _currentTrayDrawingIcon = nextIcon;
             _trayIcon.Icon = nextIcon;
             oldIcon?.Dispose();
 
-            string tooltip = (fiveHourPct.HasValue && weeklyPct.HasValue)
-                ? $"Antigravity | 5h {fiveHourPct}% · 周 {weeklyPct}%"
-                : "Antigravity Quota";
-            if (tooltip.Length > 63)
-            {
-                tooltip = tooltip.Substring(0, 63);
-            }
-            _trayIcon.Text = tooltip;
+            static string Summary(string name, ProviderDisplay data) =>
+                $"{name}{(data.IsStale ? "*" : "")}  5h {data.FiveHour.Remaining}  周 {data.Weekly.Remaining}";
+            _trayIcon.Text = Summary("Antigravity", agy) + "\n" + Summary("ChatGPT", codex);
         }
 
         private ContextMenu BuildWpfContextMenu()
@@ -960,10 +695,7 @@ namespace AntigravityQuotaWidget
         {
             _settings.RefreshIntervalSeconds = seconds;
             _pollTimer.Interval = TimeSpan.FromSeconds(seconds);
-            if (_lastSnapshot != null)
-            {
-                RenderSnapshot(_lastSnapshot);
-            }
+            UpdateRefreshStatus();
             SaveSettings();
         }
 
@@ -1021,8 +753,8 @@ namespace AntigravityQuotaWidget
         private void ClampPillToScreen()
         {
             var workArea = GetWorkAreaForPoint(_pillLeft + ShadowMargin, _pillTop + ShadowMargin);
-            double pillWidth = PillBorder.ActualWidth > 0 ? PillBorder.ActualWidth : 376.0;
-            double pillHeight = PillBorder.ActualHeight > 0 ? PillBorder.ActualHeight : 68.0;
+            double pillWidth = PillBorder.Width;
+            double pillHeight = PillBorder.Height;
 
             double minLeft = workArea.Left - ShadowMargin;
             double maxLeft = workArea.Right - pillWidth - ShadowMargin;
@@ -1082,26 +814,6 @@ namespace AntigravityQuotaWidget
             _settings.PillTop = Math.Round(_pillTop, 1);
             SettingsStore.Save(_settings);
         }
-
-        private static string FormatGroupDisplayName(string rawName)
-        {
-            if (rawName.Contains("Claude", StringComparison.OrdinalIgnoreCase))
-            {
-                return "Claude & GPT Models";
-            }
-            return rawName;
-        }
-
-        private static SolidColorBrush GetHealthBrush(QuotaHealthLevel level) => level switch
-        {
-            QuotaHealthLevel.Good => BrushGood,
-            QuotaHealthLevel.Warning => BrushWarning,
-            QuotaHealthLevel.Critical => BrushCritical,
-            _ => BrushMuted
-        };
-
-        private static SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b) =>
-            CreateFrozenBrush(255, r, g, b);
 
         private static SolidColorBrush CreateFrozenBrush(byte a, byte r, byte g, byte b)
         {

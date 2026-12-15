@@ -41,18 +41,6 @@ final class HitBridgeRootView: NSView {
     override func rightMouseUp(with event: NSEvent) {
         onRightClick?(event)
     }
-
-    // Ensure the transparent gap between pill and detail card stays hoverable when expanded.
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        guard bounds.contains(point) else { return nil }
-        for subview in subviews.reversed() where !subview.isHidden {
-            let local = subview.convert(point, from: self)
-            if let hit = subview.hitTest(local) {
-                return hit
-            }
-        }
-        return self
-    }
 }
 
 final class FloatingWidgetPanel: NSPanel {

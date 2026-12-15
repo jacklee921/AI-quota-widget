@@ -1,14 +1,26 @@
 # Antigravity Quota Widget
 
-一款轻量、零依赖的跨平台（**Windows** 与 **macOS**）桌面悬浮窗小工具，通过后台调用官方 `agy usage --json` 命令实时展示 Google Antigravity 各模型剩余额度百分比与重置倒计时。
+Windows 和 macOS 原生桌面悬浮窗。两行分别展示 Antigravity 的 Gemini 额度与当前 ChatGPT 账号的 Codex 额度，`5h` 和 `Week` 两列均为**剩余百分比**。
 
-## 功能特性
-- **收起态悬浮胶囊**：始终置顶、可自由拖拽的深色半透明圆角胶囊，实时展示 Gemini `5h` 与 `周` 剩余额度（如 `5h 80% · 周 58%`），并用颜色区分健康状态（`>=50%` 绿色、`20%–49%` 黄色、`<20%` 红色）。
-- **展开态详情卡片**：鼠标悬停即可预览，点击可固定展开；展示全部分组（`Gemini Models`、`Claude & GPT Models` 等）的平滑进度条、本地时间重置倒计时以及精确重置时间提示（Tooltip），靠近屏幕边缘时自动向内侧展开。
-- **官方数据源**：静默在后台执行 `agy usage --json`，不抓包、不探测未公开接口、不读取隐私凭证。
-- **托盘 / 菜单栏与持久化配置**：
-  - **Windows**：自动记住窗口位置、透明度（`75% / 85% / 95%`）、刷新频率（`1 / 2 / 5 分钟`）和始终置顶状态（保存于 `%LOCALAPPDATA%\AntigravityQuotaWidget\settings.json`），提供系统托盘图标与开机自动启动开关。
-  - **macOS**：原生 AppKit 悬浮 `NSPanel` 与顶部菜单栏状态图标（`LSUIElement`，不占用 Dock 栏），配置保存于 `~/Library/Application Support/AntigravityQuotaWidget/settings.json`，支持通过 `~/Library/LaunchAgents/com.antigravity.quota-widget.plist` 开机自动启动，并在系统休眠唤醒后自动刷新。
+## 功能
+
+- **双行悬浮窗**。拖动即可移动，点击固定展开，再次点击收起。绿色表示剩余至少 50%，黄色表示剩余 20% 到 50% 之间，红色表示低于 20%。
+- **悬停详情**。查看 Antigravity 的 Gemini、Claude 与 GPT 等分组，以及 ChatGPT Plus 的 Codex 额度。每档都有进度条、重置倒计时与本地重置时间。标题旁显示上一次成功查询的时间。
+- **独立刷新**。默认每两分钟并行查询一次，也可以手动刷新。一方暂时不可用时，保留该方上一次成功的数据并提示异常。未返回的时间窗口显示横线，实际耗尽显示 `0%`。
+- **本地设置**。右键悬浮窗或使用系统托盘、菜单栏可调整刷新频率（1、2、5 分钟）、透明度（75%、85%、95%）、置顶、位置与开机启动。
+  - Windows 设置保存在 `%LOCALAPPDATA%\AntigravityQuotaWidget\settings.json`。
+  - macOS 设置保存在 `~/Library/Application Support/AntigravityQuotaWidget/settings.json`。开机启动使用 `~/Library/LaunchAgents/com.antigravity.quota-widget.plist`。
+
+## 额度来源
+
+| 悬浮窗 | 查询方式 | 登录要求 |
+| --- | --- | --- |
+| Antigravity | `agy usage --json` | 安装 [Antigravity CLI](https://antigravity.google/docs/getting-started) 后运行 `agy login` |
+| ChatGPT Plus | 本机 [Codex App Server](https://developers.openai.com/codex/app-server/#rate-limits-chatgpt) 的 `account/rateLimits/read` | 通过 ChatGPT 账号登录 [Codex](https://developers.openai.com/codex/cli/)，仅使用 API Key 无法获得该套餐额度 |
+
+第二行按 Codex 返回的套餐名称显示，反映该账号的 **Codex** 额度，不代表网页聊天中所有模型的消息上限。工具通过本机命令行读取数据，不直接读取登录凭据，也不发起模型请求。两种客户端均可独立使用。
+
+程序会查找桌面应用附带的 Codex 和常用安装目录。自动查找失败时，可将 `CODEX_CLI_PATH` 设为 Codex 可执行文件的绝对路径（Windows 需指向 `codex.exe`），然后重新打开悬浮窗。macOS 也支持用 `ANTIGRAVITY_AGY_PATH` 指定 `agy`。
 
 ## 环境要求
 
@@ -21,7 +33,7 @@ curl -fsSL https://antigravity.google/cli/install.sh | bash
 agy login
 ```
 
-- 从源码构建需要 Xcode Command Line Tools（`swiftc`，可通过 `xcode-select --install` 安装）
+- 从源码构建需要支持 Swift 6 的 Xcode Command Line Tools（`swiftc`，可通过 `xcode-select --install` 安装）
 
 ### Windows
 - Windows 10 / 11（64 位）
@@ -58,14 +70,14 @@ open /Applications/AntigravityQuotaWidget.app
 
 启动后右键点击悬浮胶囊或点击顶部菜单栏图标，即可调整刷新频率、透明度、始终置顶、重置位置或开机自启。
 
-如需在未连接 `agy` 时使用内置样例数据预览界面效果，可执行：
+若要离线预览两种服务的样例数据，可执行以下命令。
 
 ```bash
 dist/AntigravityQuotaWidget.app/Contents/MacOS/AntigravityQuotaWidget --mock
 ```
 
 ### Windows
-1. 从 [Releases](../../releases) 页面下载 `AntigravityQuotaWidget.exe`（以及可选的 `AntigravityQuotaWidget.ico`）。
+1. 使用下方发布命令构建 `dist\AntigravityQuotaWidget.exe`，或使用已构建的版本。
 2. 双击 `AntigravityQuotaWidget.exe` 启动。
 3. 右键点击悬浮胶囊或系统托盘图标，即可配置刷新频率、透明度、始终置顶或开机自动启动。
 
