@@ -4,10 +4,10 @@ import AntigravityQuotaCore
 enum Theme {
     static let shadowMargin: CGFloat = 14
     static let cardGap: CGFloat = 8
-    static let pillWidth: CGFloat = 292
+    static let pillWidth: CGFloat = 324
     static let pillHeight: CGFloat = 66
     static let pillCornerRadius: CGFloat = 15
-    static let cardWidth: CGFloat = 354
+    static let cardWidth: CGFloat = 360
     static let cardCornerRadius: CGFloat = 16
     static let dragThreshold: CGFloat = 4
 

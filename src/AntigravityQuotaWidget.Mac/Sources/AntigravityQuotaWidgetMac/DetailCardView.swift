@@ -324,8 +324,9 @@ final class DetailCardView: NSView {
         default: name = bucket.displayLabel
         }
         let label = Theme.label(name, size: 11.5, weight: .medium)
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        label.setContentCompressionResistancePriority(.required, for: .horizontal)
         let time = Theme.label(resetText, size: 10.5, digits: true)
+        time.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let value = Theme.label("\(bucket.remainingPercent)%", size: 12.5, weight: .semibold, color: accent, digits: true)
         value.alignment = .right
         let line = row([label, NSView(), time, value], spacing: 5)

@@ -14,6 +14,8 @@ private final class QuotaSummaryRow: NSView {
         icon = Theme.mark(for: provider)
         super.init(frame: .zero)
         wantsLayer = true
+        fiveTitle.lineBreakMode = .byClipping
+        weekTitle.lineBreakMode = .byClipping
         fiveValue.alignment = .right
         weekValue.alignment = .right
         for view in [icon, title, fiveTitle, fiveValue, weekTitle, weekValue] as [NSView] {
@@ -32,13 +34,16 @@ private final class QuotaSummaryRow: NSView {
             let height = ceil(label.intrinsicContentSize.height)
             label.frame = NSRect(x: x, y: floor(bounds.midY - height / 2), width: width, height: height)
         }
+        let fiveTitleWidth = ceil(fiveTitle.intrinsicContentSize.width) + 2
+        let weekTitleWidth = ceil(weekTitle.intrinsicContentSize.width) + 2
+
         icon.frame = NSRect(x: 13, y: bounds.midY - 8, width: 16, height: 16)
-        place(title, x: 35, width: 92)
-        place(fiveTitle, x: 130, width: 18)
-        place(fiveValue, x: 148, width: 42)
-        divider.frame = NSRect(x: 198, y: bounds.midY - 7, width: 1, height: 14)
-        place(weekTitle, x: 206, width: 34)
-        place(weekValue, x: 238, width: 42)
+        place(title, x: 36, width: 104)
+        place(fiveTitle, x: 146, width: fiveTitleWidth)
+        place(fiveValue, x: 168, width: 44)
+        divider.frame = NSRect(x: 221, y: bounds.midY - 7, width: 1, height: 14)
+        place(weekTitle, x: 230, width: weekTitleWidth)
+        place(weekValue, x: 266, width: 44)
     }
 
     func update(_ feed: QuotaFeed) {
