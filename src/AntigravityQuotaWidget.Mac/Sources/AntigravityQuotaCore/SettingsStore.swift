@@ -88,6 +88,29 @@ public enum SettingsStore {
         FileManager.default.fileExists(atPath: launchAgentPlistURL.path)
     }
 
+    public static func updateLegacyAutoStartPath() {
+        guard Bundle.main.bundleURL.pathExtension == "app",
+              let executablePath = Bundle.main.executablePath,
+              URL(fileURLWithPath: executablePath).lastPathComponent == "AI-quota-widget" else { return }
+
+        do {
+            let url = launchAgentPlistURL
+            let data = try Data(contentsOf: url)
+            guard var plist = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+                  plist["Label"] as? String == launchAgentLabel,
+                  var arguments = plist["ProgramArguments"] as? [String],
+                  let legacyPath = arguments.first,
+                  URL(fileURLWithPath: legacyPath).lastPathComponent == appName else { return }
+
+            arguments[0] = executablePath
+            plist["ProgramArguments"] = arguments
+            let updated = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            try updated.write(to: url, options: .atomic)
+        } catch {
+            // The existing entry can still be updated through the menu bar.
+        }
+    }
+
     @discardableResult
     public static func setAutoStart(_ enabled: Bool) -> Bool {
         let fm = FileManager.default

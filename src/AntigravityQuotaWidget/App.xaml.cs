@@ -1,6 +1,7 @@
 using System;
 using System.Threading;
 using System.Windows;
+using AntigravityQuotaWidget.Services;
 
 namespace AntigravityQuotaWidget
 {
@@ -23,6 +24,7 @@ namespace AntigravityQuotaWidget
                 return;
             }
 
+            SettingsStore.UpdateLegacyAutoStartPath();
             var mainWindow = new MainWindow();
             MainWindow = mainWindow;
             mainWindow.Show();

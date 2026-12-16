@@ -51,7 +51,7 @@ git clone https://github.com/jacklee921/AI-quota-widget.git
 cd AI-quota-widget
 ```
 
-> 仓库已更名为 `AI-quota-widget`。当前版本的可执行文件、应用包和配置目录仍沿用 `AntigravityQuotaWidget`，已有用户无需迁移设置。
+从旧版升级时，先退出旧版，再从计划长期使用的位置启动 `AI-quota-widget.exe` 或 `AI-quota-widget.app`。新版会继续读取原来的设置文件，并在首次启动时更新已启用的开机启动路径。
 
 ### macOS
 构建原生 `.app` 应用包：
@@ -69,14 +69,14 @@ cd AI-quota-widget
 直接启动运行：
 
 ```bash
-open dist/AntigravityQuotaWidget.app
+open dist/AI-quota-widget.app
 ```
 
 安装到「应用程序」目录后启动（方便配合聚焦搜索或开机自启使用）：
 
 ```bash
-cp -R dist/AntigravityQuotaWidget.app /Applications/
-open /Applications/AntigravityQuotaWidget.app
+cp -R dist/AI-quota-widget.app /Applications/
+open /Applications/AI-quota-widget.app
 ```
 
 启动后右键点击悬浮胶囊或点击顶部菜单栏图标，即可调整刷新频率、透明度、始终置顶、重置位置或开机自启。
@@ -84,12 +84,12 @@ open /Applications/AntigravityQuotaWidget.app
 若要离线预览两种服务的样例数据，可执行以下命令。
 
 ```bash
-dist/AntigravityQuotaWidget.app/Contents/MacOS/AntigravityQuotaWidget --mock
+dist/AI-quota-widget.app/Contents/MacOS/AI-quota-widget --mock
 ```
 
 ### Windows
-1. 使用下方发布命令构建 `dist\AntigravityQuotaWidget.exe`，或使用已构建的版本。
-2. 双击 `AntigravityQuotaWidget.exe` 启动。
+1. 使用下方发布命令构建 `dist\AI-quota-widget.exe`，或使用已构建的版本。
+2. 双击 `AI-quota-widget.exe` 启动。
 3. 右键点击悬浮胶囊或系统托盘图标，即可配置刷新频率、透明度、始终置顶或开机自动启动。
 
 ## 从源码构建与测试
@@ -101,7 +101,7 @@ dist/AntigravityQuotaWidget.app/Contents/MacOS/AntigravityQuotaWidget --mock
 ./scripts/test-macos.sh
 ```
 
-打包生成 `dist/AntigravityQuotaWidget.app`：
+运行以下命令打包生成 `dist/AI-quota-widget.app`。
 
 ```bash
 ./scripts/build-macos.sh

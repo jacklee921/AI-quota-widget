@@ -6,7 +6,7 @@ MAC_DIR="$ROOT_DIR/src/AntigravityQuotaWidget.Mac"
 MAC_SRC="$MAC_DIR/Sources"
 PLIST_SRC="$MAC_DIR/Resources/Info.plist"
 DIST_DIR="$ROOT_DIR/dist"
-APP_NAME="AntigravityQuotaWidget"
+APP_NAME="AI-quota-widget"
 APP_BUNDLE="$DIST_DIR/${APP_NAME}.app"
 
 UNIVERSAL=0
@@ -31,8 +31,8 @@ build_arch() {
     -o "$arch_dir/AntigravityQuotaCore.o" \
     -emit-module-path "$arch_dir/AntigravityQuotaCore.swiftmodule"
 
-  echo "Compiling AntigravityQuotaWidget ($arch)..."
-  swiftc -O -swift-version 6 -target "$target" \
+  echo "Compiling $APP_NAME ($arch)..."
+  swiftc -O -swift-version 6 -target "$target" -module-name AntigravityQuotaWidgetMac \
     -I "$arch_dir" -framework AppKit -framework Foundation \
     "$arch_dir/AntigravityQuotaCore.o" \
     "$MAC_SRC/AntigravityQuotaWidgetMac"/*.swift \

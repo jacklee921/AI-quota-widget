@@ -88,6 +88,31 @@ namespace AntigravityQuotaWidget.Services
             }
         }
 
+        internal static void UpdateLegacyAutoStartPath()
+        {
+            try
+            {
+                using var key = Registry.CurrentUser.OpenSubKey(RunRegistryKey, writable: true);
+                if (key?.GetValue(AppName) is not string command ||
+                    !string.Equals(Path.GetFileName(command.Trim().Trim('"')), $"{AppName}.exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+
+                using var process = Process.GetCurrentProcess();
+                var executablePath = process.MainModule?.FileName;
+                if (executablePath != null &&
+                    string.Equals(Path.GetFileName(executablePath), "AI-quota-widget.exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    key.SetValue(AppName, $"\"{executablePath}\"");
+                }
+            }
+            catch
+            {
+                // The existing entry can still be updated through the tray menu.
+            }
+        }
+
         public static bool SetAutoStart(bool enabled)
         {
             try

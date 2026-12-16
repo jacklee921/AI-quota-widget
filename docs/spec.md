@@ -1,4 +1,4 @@
-# Antigravity Quota Floating Widget Design Spec
+# AI-quota-widget Design Spec
 
 ## Overview
 A lightweight, zero-dependency cross-platform (Windows WPF + macOS AppKit) floating pill widget that displays Antigravity and ChatGPT Codex quotas. Each provider owns a separate snapshot, timestamp and refresh status.
@@ -25,4 +25,4 @@ A lightweight, zero-dependency cross-platform (Windows WPF + macOS AppKit) float
 ### macOS (`src/AntigravityQuotaWidget.Mac/`)
 - `Sources/AntigravityQuotaCore/`: Swift 6 `QuotaModels`, `QuotaParser`, `CodexQuotaParser`, `AgyUsageClient`, `CodexUsageClient` and `SettingsStore` (unit-tested in `tests/QuotaParserMacTests/`).
 - `Sources/AntigravityQuotaWidgetMac/`: Native AppKit `FloatingWidgetPanel` (`NSPanel` with `.nonactivatingPanel` & `.canJoinAllSpaces`), `PillView`, `DetailCardView`, `AppDelegate`, and `TrayIconFactory`.
-- `scripts/build-macos.sh` & `scripts/test-macos.sh`: Zero-dependency `swiftc` packaging and test scripts producing `dist/AntigravityQuotaWidget.app`.
+- `scripts/build-macos.sh` packages `dist/AI-quota-widget.app` with `swiftc`. `scripts/test-macos.sh` runs the core tests.

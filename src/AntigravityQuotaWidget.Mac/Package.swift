@@ -12,7 +12,7 @@ let package = Package(
             targets: ["AntigravityQuotaCore"]
         ),
         .executable(
-            name: "AntigravityQuotaWidget",
+            name: "AI-quota-widget",
             targets: ["AntigravityQuotaWidgetMac"]
         )
     ],

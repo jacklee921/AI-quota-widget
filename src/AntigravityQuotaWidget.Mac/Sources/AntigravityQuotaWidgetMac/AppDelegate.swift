@@ -53,6 +53,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         NSApp.setActivationPolicy(.accessory)
+        if !detailCardView.isMock {
+            SettingsStore.updateLegacyAutoStartPath()
+        }
 
         setupPanelAndViews()
         setupStatusItem()
