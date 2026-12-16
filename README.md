@@ -1,6 +1,8 @@
-# Antigravity Quota Widget
+# AI-quota-widget
 
-Windows 和 macOS 原生桌面悬浮窗。两行分别展示 Antigravity 的 Gemini 额度与当前 ChatGPT 账号的 Codex 额度，`5h` 和 `Week` 两列均为**剩余百分比**。
+**AI-quota-widget** 是一款适用于 Windows 和 macOS 的桌面悬浮窗，可同时查看 Antigravity 和 ChatGPT 的剩余额度。
+
+第一行显示 Antigravity 的 Gemini 额度，第二行显示当前 ChatGPT 账号的 Codex 额度。`5h` 和 `Week` 两列分别显示 5 小时和每周额度的**剩余百分比**。
 
 ## 功能
 
@@ -41,6 +43,15 @@ agy login
 - [.NET 5 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/5.0)（或基于更新的 `.NET` Windows Desktop SDK 构建）
 
 ## 快速开始
+
+从源码构建时，先克隆仓库并进入项目目录。Windows 和 macOS 均可使用以下命令。
+
+```sh
+git clone https://github.com/jacklee921/AI-quota-widget.git
+cd AI-quota-widget
+```
+
+> 仓库已更名为 `AI-quota-widget`。当前版本的可执行文件、应用包和配置目录仍沿用 `AntigravityQuotaWidget`，已有用户无需迁移设置。
 
 ### macOS
 构建原生 `.app` 应用包：
