@@ -23,7 +23,23 @@ public actor CodexUsageClient {
             ]])
         }
 
-        guard let executable = Self.resolveExecutable() else {
+        // Return only the final outcome so transient failures do not mark the
+        // previous snapshot as stale while the refresh is still in progress.
+        var result = await Self.queryOnce()
+        for _ in 0..<2 {
+            guard !result.success else { break }
+            do {
+                try await Task.sleep(for: .seconds(5))
+            } catch {
+                return nil
+            }
+            result = await Self.queryOnce()
+        }
+        return result
+    }
+
+    private static func queryOnce() async -> QuotaParseResult {
+        guard let executable = resolveExecutable() else {
             return .fail("未找到 Codex，请安装 Codex 或设置 CODEX_CLI_PATH")
         }
         return await withCheckedContinuation { continuation in

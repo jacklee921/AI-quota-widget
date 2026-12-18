@@ -183,6 +183,100 @@ runTest("Accept legacy Codex data without inventing a missing window") {
     try check(!CodexQuotaParser.parse(result: ["rateLimits": unsupported]).success, "Ignore unrecognized durations")
 }
 
+@MainActor
+private func testCodexRetries() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let executable = directory.appendingPathComponent("codex")
+    let counter = directory.appendingPathComponent("attempts")
+    let script = #"""
+    #!/bin/sh
+    set -eu
+    counter="${0%/*}/attempts"
+    attempt=0
+    if [ -f "$counter" ]; then read -r attempt < "$counter"; fi
+    attempt=$((attempt + 1))
+    printf '%s\n' "$attempt" > "$counter"
+    read -r request
+    printf '%s\n' '{"id":1,"result":{}}'
+    read -r notification
+    read -r request
+    case "$attempt" in
+        1) used=20 ;;
+        4) used=30 ;;
+        8) used=40 ;;
+        *) printf '%s\n' '{"id":2,"error":{"code":-32603,"message":"temporary failure"}}'; exit 0 ;;
+    esac
+    printf '{"id":2,"result":{"rateLimits":{"primary":{"windowDurationMins":300,"usedPercent":%s}}}}\n' "$used"
+    """#
+    try script.write(to: executable, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+    let previousOverride = ProcessInfo.processInfo.environment["CODEX_CLI_PATH"]
+    setenv("CODEX_CLI_PATH", executable.path, 1)
+    defer {
+        if let previousOverride { setenv("CODEX_CLI_PATH", previousOverride, 1) }
+        else { unsetenv("CODEX_CLI_PATH") }
+    }
+
+    func attemptCount() -> Int {
+        let content = try? String(contentsOf: counter, encoding: .utf8)
+        return Int(content?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") ?? 0
+    }
+
+    func waitForAttempt(_ expected: Int) async throws {
+        let deadline = DispatchTime.now() + .seconds(8)
+        while attemptCount() < expected && DispatchTime.now() < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        try check(attemptCount() == expected, "Expected attempt \(expected)")
+    }
+
+    let client = CodexUsageClient()
+    let feed = QuotaFeed(.codex)
+    feed.beginRefresh()
+    feed.finishRefresh(await client.fetch())
+    try check(attemptCount() == 1 && feed.fiveHour?.remainingPercent == 80 && feed.error == nil,
+              "Successful first attempt should return immediately")
+
+    let recoveryStart = DispatchTime.now()
+    feed.beginRefresh()
+    let recovery = Task {
+        feed.finishRefresh(await client.fetch())
+    }
+    try await waitForAttempt(2)
+    try check(feed.isRefreshing && feed.error == nil && feed.fiveHour?.remainingPercent == 80,
+              "First failure should preserve the previous successful display")
+    let overlapping = await client.fetch()
+    try check(overlapping == nil, "Overlapping refresh should not launch another query")
+    try await waitForAttempt(3)
+    try check(feed.isRefreshing && feed.error == nil && feed.fiveHour?.remainingPercent == 80,
+              "Second failure should preserve the previous successful display")
+    await recovery.value
+    try check(DispatchTime.now() >= recoveryStart + .seconds(10), "Expected two five-second retry delays")
+    try check(attemptCount() == 4 && !feed.isRefreshing && feed.error == nil && feed.fiveHour?.remainingPercent == 70,
+              "Third attempt should recover and update the displayed quota")
+
+    feed.beginRefresh()
+    feed.finishRefresh(await client.fetch())
+    try check(attemptCount() == 7 && !feed.isRefreshing && feed.error != nil && feed.fiveHour?.remainingPercent == 70,
+              "Only three failed attempts should mark the previous snapshot stale")
+
+    feed.beginRefresh()
+    feed.finishRefresh(await client.fetch())
+    try check(attemptCount() == 8 && feed.error == nil && feed.fiveHour?.remainingPercent == 60,
+              "Next successful refresh should clear the error immediately")
+}
+
+do {
+    try await testCodexRetries()
+    passed += 1
+    print("[PASS] Retry Codex failures, retain the previous quota and stop after three attempts")
+} catch {
+    failed += 1
+    print("[FAIL] Retry Codex failures: \(error.localizedDescription)")
+}
+
 print("")
 print("Tests completed: \(passed) passed, \(failed) failed.")
 exit(failed == 0 ? 0 : 1)

@@ -25,6 +25,7 @@ swiftc -swift-version 6 -target "$TARGET" \
 swiftc -swift-version 6 -target "$TARGET" \
   -I "$BUILD_DIR" -framework Foundation \
   "$BUILD_DIR/AntigravityQuotaCore.o" \
+  "$MAC_SRC/AntigravityQuotaWidgetMac/QuotaFeed.swift" \
   "$TEST_SRC" \
   -o "$BUILD_DIR/QuotaParserMacTests"
 
