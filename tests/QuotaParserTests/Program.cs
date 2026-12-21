@@ -209,6 +209,8 @@ namespace QuotaParserTests
             chat.Apply(CodexQuotaParser.Parse(response.RootElement, now));
             var initial = chat.ForDisplay(now);
             Assert(initial.Name == "ChatGPT Plus" && initial.Groups[0].Name.Contains("Codex"), "Wrong service label");
+            Assert(initial.PillName == "GPT" && agy.ForDisplay(now).PillName == "Gemini",
+                "Expected compact provider names in the floating pill");
             Assert(initial.FiveHour.Remaining == "—" && initial.Weekly.Remaining == "0%", "Unknown must differ from zero");
             Assert(initial.Weekly.Countdown == "暂无重置时间", "Missing reset does not imply full quota");
 

@@ -14,6 +14,7 @@ private final class QuotaSummaryRow: NSView {
         icon = Theme.mark(for: provider)
         super.init(frame: .zero)
         wantsLayer = true
+        title.stringValue = provider == .antigravity ? "Gemini" : "GPT"
         fiveTitle.lineBreakMode = .byClipping
         weekTitle.lineBreakMode = .byClipping
         fiveValue.alignment = .right
@@ -36,18 +37,27 @@ private final class QuotaSummaryRow: NSView {
         }
         let fiveTitleWidth = ceil(fiveTitle.intrinsicContentSize.width) + 2
         let weekTitleWidth = ceil(weekTitle.intrinsicContentSize.width) + 2
+        let valueWidth: CGFloat = 44
+        let inset: CGFloat = 11
+        let labelGap: CGFloat = 4
+        let dividerGap: CGFloat = 7
+        let weekValueX = bounds.width - inset - valueWidth
+        let weekTitleX = weekValueX - labelGap - weekTitleWidth
+        let dividerX = weekTitleX - dividerGap - 1
+        let fiveValueX = dividerX - dividerGap - valueWidth
+        let fiveTitleX = fiveValueX - labelGap - fiveTitleWidth
+        let titleX: CGFloat = 32
 
-        icon.frame = NSRect(x: 13, y: bounds.midY - 8, width: 16, height: 16)
-        place(title, x: 36, width: 104)
-        place(fiveTitle, x: 146, width: fiveTitleWidth)
-        place(fiveValue, x: 168, width: 44)
-        divider.frame = NSRect(x: 221, y: bounds.midY - 7, width: 1, height: 14)
-        place(weekTitle, x: 230, width: weekTitleWidth)
-        place(weekValue, x: 266, width: 44)
+        icon.frame = NSRect(x: inset, y: bounds.midY - 8, width: 16, height: 16)
+        place(title, x: titleX, width: fiveTitleX - titleX - 5)
+        place(fiveTitle, x: fiveTitleX, width: fiveTitleWidth)
+        place(fiveValue, x: fiveValueX, width: valueWidth)
+        divider.frame = NSRect(x: dividerX, y: bounds.midY - 7, width: 1, height: 14)
+        place(weekTitle, x: weekTitleX, width: weekTitleWidth)
+        place(weekValue, x: weekValueX, width: valueWidth)
     }
 
     func update(_ feed: QuotaFeed) {
-        title.stringValue = feed.shortTitle
         title.textColor = feed.error == nil ? Theme.textPrimary : Theme.warning
         for (label, bucket) in [(fiveValue, feed.fiveHour), (weekValue, feed.weekly)] {
             label.stringValue = bucket.map { "\($0.remainingPercent)%" } ?? "—"

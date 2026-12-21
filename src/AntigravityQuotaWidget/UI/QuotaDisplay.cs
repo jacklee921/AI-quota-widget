@@ -66,6 +66,7 @@ namespace AntigravityQuotaWidget.UI
     internal record ProviderDisplay(string Name, bool IsCodex, string Updated, string? Error,
         BucketDisplay FiveHour, BucketDisplay Weekly, IReadOnlyList<GroupDisplay> Groups)
     {
+        public string PillName => IsCodex ? "GPT" : "Gemini";
         public bool IsStale => Error != null;
         public QuotaHealthLevel Health => (QuotaHealthLevel)Math.Max((int)FiveHour.Health, (int)Weekly.Health);
     }
